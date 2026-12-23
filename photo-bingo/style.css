@@ -161,6 +161,8 @@ a { color: inherit; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
   transform: rotate(-12deg);
 }
+.cell-stamp-wait { background: #8a94a0; transform: none; font-size: 8px; }
+.cell.is-wait .cell-photo { filter: saturate(.55) brightness(.92); }
 .cell.in-line { box-shadow: 0 0 0 2.5px var(--gold); border-color: transparent; }
 
 /* ---------- ミッション詳細 ---------- */
@@ -179,6 +181,23 @@ a { color: inherit; }
   font-size: 12px; font-weight: 700; background: #fff; color: var(--muted);
 }
 .badge-done { background: var(--pink); color: #fff; }
+.badge-wait { background: #8a94a0; color: #fff; }
+
+/* ---------- 委員の確認 ---------- */
+.staff { margin: 14px 0 0; padding: 12px; background: #fff; border: 1.5px solid var(--navy); border-radius: var(--radius); }
+.grid + .staff { margin: 0 10px 16px; }
+.staff-lead { margin: 0 0 8px; font-size: 13px; line-height: 1.5; }
+.staff-lead b { display: block; color: var(--navy); }
+.staff-row { display: flex; gap: 8px; }
+.staff-code {
+  flex: 1; min-width: 0; padding: 10px 12px;
+  font: inherit; font-size: 16px; color: var(--ink);
+  border: 1.5px solid #d6ccba; border-radius: 10px; background: #fff;
+}
+.staff-code:focus-visible { outline: 3px solid var(--navy); outline-offset: 1px; }
+.staff-error { margin: 6px 0 0; min-height: 1.5em; font-size: 13px; font-weight: 700; color: #b14f4f; }
+.btn.btn-solid { background: var(--navy); color: #fff; white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .note { font-size: 13px; color: var(--muted); text-align: center; margin: 12px 0 0; }
 
 .upload {
@@ -229,6 +248,7 @@ a { color: inherit; }
 .album-item img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .album-cap { display: block; padding: 8px 10px 10px; font-size: 12px; }
 .album-cap b { display: block; color: var(--navy-deep); }
+.album-cap .album-wait { color: #6b7785; font-weight: 700; }
 .album-cap span { display: block; margin-top: 2px; color: var(--muted); overflow-wrap: anywhere; }
 .empty { text-align: center; color: var(--muted); padding: 48px 16px; }
 

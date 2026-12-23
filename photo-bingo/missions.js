@@ -1,10 +1,15 @@
 // ビンゴのマス設定（左上から右へ、5×5＝25マス）。
 // 文言やアイコンを変えたいときはここだけ編集してください。
 // free: true のマスは最初から達成扱いになります。
+//
+// 委員コード：写真を入れたマスは、委員がコードを入力して「OK」を出すと達成になります。
+// staffCodeHash は「special-day-bingo:コード」の SHA-256 です（コードそのものは書きません）。
+// コードを変えるときは README の手順でこの値を作り直してください。
 window.BINGO_CONFIG = {
   title: "SPECIAL DAY BINGO",
   subtitle: "たくさんの“たのしい”を見つけよう",
   storageKey: "special-day-bingo-v1",
+  staffCodeHash: "f9e49fbdd06ed1a8ea625e949603a72db8e7fe52da0930b8249d54a258a7a915",
   missions: [
     { icon: "🏰", text: "パークのシンボル（お城など）を写真に撮る", tone: "blue" },
     { icon: "🐭", text: "キャラクターに会う", tone: "pink" },
