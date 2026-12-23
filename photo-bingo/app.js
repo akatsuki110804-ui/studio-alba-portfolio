@@ -12,7 +12,7 @@
   document.getElementById("subtitle").textContent = `〜 ${CONFIG.subtitle} 〜`;
 
   // ---------- 保存（IndexedDB） ----------
-  // entries: Map<id, { id, blob, memo, at }>
+  // entries: Map<id, { id, blob, memo, at, approvedAt }>
   const entries = new Map();
   const urls = new Map();
   let db = null;
@@ -66,8 +66,100 @@
   }
 
   // ---------- 達成・ビンゴ判定 ----------
+  // 写真を入れただけでは「確認待ち」。委員がコードを入れてOKを出すと達成。
+  function isWaiting(id) {
+    const e = entries.get(id);
+    return !MISSIONS[id].free && !!(e && e.blob && !e.approvedAt);
+  }
+
   function isDone(id) {
-    return !!MISSIONS[id].free || !!(entries.get(id) && entries.get(id).blob);
+    const e = entries.get(id);
+    return !!MISSIONS[id].free || !!(e && e.blob && e.approvedAt);
+  }
+
+  function waitingIds() {
+    return MISSIONS.map((_, i) => i).filter(isWaiting);
+  }
+
+  // ---------- 委員コード ----------
+  const MAX_TRIES = 3;
+  const LOCK_MS = 30000;
+  let tries = 0;
+  let lockedUntil = 0;
+
+  async function sha256(text) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  // 戻り値: null なら正しい。文字列ならエラーメッセージ。
+  async function checkCode(code) {
+    if (Date.now() < lockedUntil) {
+      return `入力ミスが続いたため、あと${Math.ceil((lockedUntil - Date.now()) / 1000)}秒待ってください`;
+    }
+    if (!code) return "委員コードを入力してください";
+    let ok = false;
+    try {
+      ok = (await sha256(`special-day-bingo:${code}`)) === CONFIG.staffCodeHash;
+    } catch {
+      return "このブラウザではコードを確認できません";
+    }
+    if (ok) {
+      tries = 0;
+      return null;
+    }
+    tries += 1;
+    if (tries >= MAX_TRIES) {
+      tries = 0;
+      lockedUntil = Date.now() + LOCK_MS;
+      return "コードが違います。30秒後にもう一度試してください";
+    }
+    return "コードが違います";
+  }
+
+  async function approve(ids, code) {
+    const error = await checkCode(code);
+    if (error) return error;
+    const before = completedLines().length;
+    const now = Date.now();
+    for (const id of ids) await saveEntry({ ...entries.get(id), approvedAt: now });
+    const after = completedLines().length;
+    if (after > before) {
+      celebrate();
+      toast(`BINGO！ ${after}列そろいました 🎉`);
+    } else {
+      toast(ids.length > 1 ? `${ids.length}マスにOKを出しました` : "委員OK！ミッション達成");
+    }
+    return null;
+  }
+
+  function staffForm(lead, button) {
+    return `<form class="staff" id="staff" autocomplete="off">
+        <p class="staff-lead">${lead}</p>
+        <div class="staff-row">
+          <label class="sr-only" for="staff-code">委員コード</label>
+          <input id="staff-code" class="staff-code" type="password" inputmode="numeric" maxlength="12" placeholder="委員コード" autocomplete="off" />
+          <button type="submit" class="btn btn-solid">${button}</button>
+        </div>
+        <p class="staff-error" id="staff-error" role="alert"></p>
+      </form>`;
+  }
+
+  function bindStaffForm(getIds, after) {
+    const form = view.querySelector("#staff");
+    if (!form) return;
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const input = form.querySelector("#staff-code");
+      const error = await approve(getIds(), input.value.trim());
+      if (error) {
+        form.querySelector("#staff-error").textContent = error;
+        input.value = "";
+        input.focus();
+        return;
+      }
+      after();
+    });
   }
 
   function buildLines() {
@@ -133,20 +225,23 @@
     const lines = completedLines();
     const inLine = new Set(lines.flat());
     const done = MISSIONS.filter((_, i) => isDone(i)).length;
+    const waiting = waitingIds();
 
     const cells = MISSIONS.map((m, i) => {
       const photo = urls.get(i);
       const cls = ["cell", `tone-${m.tone || "blue"}`];
       if (m.free) cls.push("is-free");
       if (isDone(i)) cls.push("is-done");
+      if (isWaiting(i)) cls.push("is-wait");
       if (inLine.has(i)) cls.push("in-line");
       if (photo) cls.push("has-photo");
-      const label = m.free ? "FREE" : `${m.text}${isDone(i) ? "（達成）" : ""}`;
+      const label = m.free ? "FREE" : `${m.text}${isDone(i) ? "（達成）" : isWaiting(i) ? "（委員の確認待ち）" : ""}`;
       return `<a class="${cls.join(" ")}" href="#m${i + 1}" aria-label="${esc(label)}">
         ${photo ? `<img class="cell-photo" src="${photo}" alt="" loading="lazy" />` : ""}
         <span class="cell-icon" aria-hidden="true">${m.icon}</span>
         <span class="cell-text">${esc(m.text)}</span>
         ${isDone(i) && !m.free ? `<span class="cell-stamp" aria-hidden="true">OK</span>` : ""}
+        ${isWaiting(i) ? `<span class="cell-stamp cell-stamp-wait" aria-hidden="true">確認待ち</span>` : ""}
       </a>`;
     }).join("");
 
@@ -157,9 +252,15 @@
         <div class="status-item ${lines.length ? "is-bingo" : ""}"><span class="status-num">${lines.length}</span><span class="status-label">BINGO</span></div>
         <div class="status-bar" aria-hidden="true"><span style="width:${(done / MISSIONS.length) * 100}%"></span></div>
       </section>
-      <p class="hint">マスをタップして、ミッションの写真を入れよう！</p>
+      <p class="hint">マスをタップして写真を入れ、委員にOKをもらおう！</p>
       <section class="grid" aria-label="ビンゴカード">${cells}</section>
+      ${
+        waiting.length
+          ? staffForm(`<b>委員の方へ</b>確認待ちが${waiting.length}マスあります。写真を確認して、コードでまとめてOKを出せます。`, "まとめてOK")
+          : ""
+      }
     `;
+    bindStaffForm(waitingIds, renderCard);
   }
 
   function renderMission(id) {
@@ -179,7 +280,9 @@
         <div class="detail-head">
           <span class="detail-icon" aria-hidden="true">${m.icon}</span>
           <h2 class="detail-title">${m.free ? "FREE マス" : esc(m.text)}</h2>
-          <span class="badge ${isDone(id) ? "badge-done" : ""}">${isDone(id) ? "達成！" : "チャレンジ中"}</span>
+          <span class="badge ${isDone(id) ? "badge-done" : isWaiting(id) ? "badge-wait" : ""}">${
+            isDone(id) ? "達成！" : isWaiting(id) ? "委員の確認待ち" : "チャレンジ中"
+          }</span>
         </div>
 
         ${m.free ? `<p class="note">このマスは最初から達成済み。好きな写真を入れてもOKです。</p>` : ""}
@@ -188,19 +291,24 @@
           photo
             ? `<figure class="photo">
                  <img src="${photo}" alt="${esc(m.text)}の写真" />
-                 <figcaption>${fmtTime(e.at)} に登録</figcaption>
+                 <figcaption>${fmtTime(e.at)} に登録${e.approvedAt ? ` ／ ${fmtTime(e.approvedAt)} 委員OK` : ""}</figcaption>
                </figure>
+               ${isWaiting(id) ? staffForm("<b>委員の方へ</b>写真を確認して、コードを入力してください。", "OKを出す") : ""}
                <label class="memo-label" for="memo">ひとことメモ</label>
                <textarea id="memo" class="memo" rows="3" maxlength="200" placeholder="誰と？どうだった？">${esc(e.memo || "")}</textarea>
                <div class="actions">
-                 <label class="btn btn-ghost">写真を変える<input type="file" accept="image/*" class="file" /></label>
+                 <label class="btn btn-ghost">${
+                   e.approvedAt ? "写真を変える（OKは取り消し）" : "写真を変える"
+                 }<input type="file" accept="image/*" class="file" /></label>
                  <button type="button" class="btn btn-danger" id="remove">写真を消す</button>
                </div>`
             : `<label class="upload">
                  <input type="file" accept="image/*" class="file" />
                  <span class="upload-icon" aria-hidden="true">📷</span>
                  <span class="upload-main">写真を撮る ／ 選ぶ</span>
-                 <span class="upload-sub">写真を入れるとマスが達成になります</span>
+                 <span class="upload-sub">${
+                   m.free ? "写真はなくても達成済みです" : "写真を入れて、委員にOKをもらうと達成です"
+                 }</span>
                </label>`
         }
       </article>
@@ -217,6 +325,8 @@
         await addPhoto(id, file);
       })
     );
+
+    bindStaffForm(() => [id], () => renderMission(id));
 
     const memo = view.querySelector("#memo");
     if (memo) {
@@ -237,24 +347,18 @@
   }
 
   async function addPhoto(id, file) {
-    const before = completedLines().length;
     const label = view.querySelector(".upload-main");
     if (label) label.textContent = "保存中…";
     try {
       const blob = await shrink(file);
       const old = entries.get(id);
+      // 写真を入れ直したら、委員のOKは取り消して確認待ちに戻す
       await saveEntry({ id, blob, memo: old ? old.memo || "" : "", at: Date.now() });
     } catch (err) {
       toast(err.message || "保存できませんでした");
       return renderMission(id);
     }
-    const after = completedLines().length;
-    if (after > before) {
-      celebrate();
-      toast(`BINGO！ ${after}列そろいました 🎉`);
-    } else if (!MISSIONS[id].free) {
-      toast("ミッション達成！");
-    }
+    toast(MISSIONS[id].free ? "写真を保存しました" : "写真を保存しました。委員に見せてOKをもらおう");
     renderMission(id);
   }
 
@@ -272,6 +376,8 @@
                 ({ m, i, url, e }) => `<a class="album-item" href="#m${i + 1}">
                   <img src="${url}" alt="" loading="lazy" />
                   <span class="album-cap"><b>${m.icon} ${esc(m.free ? "FREE" : m.text)}</b>${
+                    isWaiting(i) ? `<span class="album-wait">委員の確認待ち</span>` : ""
+                  }${
                     e.memo ? `<span>${esc(e.memo)}</span>` : ""
                   }</span>
                 </a>`
@@ -285,8 +391,8 @@
   function renderHow() {
     const steps = [
       ["マスのミッションをクリアしよう！", "園内を楽しみながら、各マスのミッションにチャレンジしてみてください。"],
-      ["写真を入れよう！", "マスをタップして、ミッション達成の写真を撮るか選んでください。写真を入れたマスが達成になります。"],
-      ["委員に見せよう！", "達成したマスの写真を担当の委員に見せて「OK！」をもらいましょう。"],
+      ["写真を入れよう！", "マスをタップして、ミッション達成の写真を撮るか選んでください。写真を入れたマスは「確認待ち」になります。"],
+      ["委員に見せよう！", "写真を担当の委員に見せてください。委員がコードを入力して「OK！」を出すと、そのマスが達成になります。"],
       ["BINGOを目指そう！", "縦・横・斜めのいずれか1列がそろったら達成です！ぜひ委員に見せてください♪"],
     ];
     view.innerHTML = `
